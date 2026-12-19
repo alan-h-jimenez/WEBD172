@@ -301,6 +301,150 @@ router.patch("/deactivate", authenticateToken, async (req, res, next) => {
 });
 
 /**
+ * Updates the authenticated active user's login email after verifying `currentPassword`
+ * and ensuring the new email is not already used by another account.
+ *
+ * @route PATCH /api/users/email
+ * @param {import("express").Request} req - Express request with `email` and `currentPassword`.
+ * @param {import("express").Response} res - Express response returning `{ message, user }` or error status.
+ * @param {import("express").NextFunction} next - Express error-forwarding middleware callback.
+ * @returns {Promise<void>}
+ */
+router.patch(
+    "/email",
+    authenticateToken,
+    [
+        body("email")
+            .trim()
+            .isEmail()
+            .withMessage("A valid email is required"),
+        body("currentPassword")
+            .notEmpty()
+            .withMessage("Current password is required")
+    ],
+    async (req, res, next) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                return res.status(400).json({ errors: errors.array() });
+            }
+
+            const user = await User.findById(req.user.userId);
+            if (!user || !user.isActive) {
+                return res.status(404).json({
+                    message: "Active user not found"
+                });
+            }
+
+            const passwordMatches = await bcrypt.compare(
+                req.body.currentPassword,
+                user.password
+            );
+            if (!passwordMatches) {
+                return res.status(401).json({
+                    message: "Current password is incorrect"
+                });
+            }
+
+            const normalizedEmail = req.body.email.toLowerCase();
+            if (normalizedEmail !== user.email) {
+                const emailTaken = await User.findOne({
+                    email: normalizedEmail,
+                    _id: { $ne: user._id }
+                });
+                if (emailTaken) {
+                    return res.status(409).json({
+                        message: "That email address is already in use"
+                    });
+                }
+            }
+
+            user.email = normalizedEmail;
+            await user.save();
+
+            const safeUser = user.toObject();
+            delete safeUser.password;
+
+            res.json({
+                message: "Email updated successfully",
+                user: safeUser
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+/**
+ * Updates the authenticated active user's password after verifying `currentPassword`
+ * and validating `newPassword` against the password policy.
+ *
+ * @route PATCH /api/users/password
+ * @param {import("express").Request} req - Express request with `currentPassword` and `newPassword`.
+ * @param {import("express").Response} res - Express response returning `{ message }` or error status.
+ * @param {import("express").NextFunction} next - Express error-forwarding middleware callback.
+ * @returns {Promise<void>}
+ */
+router.patch(
+    "/password",
+    authenticateToken,
+    [
+        body("currentPassword")
+            .notEmpty()
+            .withMessage("Current password is required"),
+        body("newPassword")
+            .isLength({ min: 10 })
+            .withMessage("Password must be at least 10 characters long")
+            .matches(/[A-Z]/)
+            .withMessage("Password must contain at least one uppercase letter")
+            .matches(/[a-z]/)
+            .withMessage("Password must contain at least one lowercase letter")
+            .matches(/[0-9]/)
+            .withMessage("Password must contain at least one number")
+    ],
+    async (req, res, next) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                return res.status(400).json({ errors: errors.array() });
+            }
+
+            const user = await User.findById(req.user.userId);
+            if (!user || !user.isActive) {
+                return res.status(404).json({
+                    message: "Active user not found"
+                });
+            }
+
+            const passwordMatches = await bcrypt.compare(
+                req.body.currentPassword,
+                user.password
+            );
+            if (!passwordMatches) {
+                return res.status(401).json({
+                    message: "Current password is incorrect"
+                });
+            }
+
+            if (req.body.currentPassword === req.body.newPassword) {
+                return res.status(400).json({
+                    message: "New password must be different from current password"
+                });
+            }
+
+            user.password = await bcrypt.hash(req.body.newPassword, 10);
+            await user.save();
+
+            res.json({
+                message: "Password updated successfully"
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+/**
  * Re-activates an inactive user account after verifying `email` and `password`, clearing `deactivatedAt`,
  * and issuing a new 1-hour JWT token.
  *

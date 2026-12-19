@@ -1,6 +1,6 @@
 /**
  * Top-level authentication context managing JWT token, current user profile,
- * login/logout state transitions, and authenticated API request helpers.
+ * login/register/logout state transitions, and authenticated API request helpers.
  *
  * @module context/AuthContext
  */
@@ -29,7 +29,7 @@ function loadStoredUser() {
 
 /**
  * Provides authentication state (`token`, `user`, `isAuthenticated`) and actions
- * (`login`, `logout`, `authFetch`) to the React component tree.
+ * (`login`, `register`, `logout`, `updateUser`, `authFetch`) to the React tree.
  *
  * @param {{ children: React.ReactNode }} props - Component children.
  * @returns {JSX.Element} Context provider element.
@@ -40,16 +40,16 @@ export function AuthProvider({ children }) {
     const [authLoading, setAuthLoading] = useState(false);
     const [authError, setAuthError] = useState("");
 
-    const logout = useCallback(() => {
-        setToken("");
-        setUser(null);
-        setAuthError("");
-        localStorage.removeItem(TOKEN_STORAGE_KEY);
-        localStorage.removeItem(USER_STORAGE_KEY);
-    }, []);
-
-    const updateUser = useCallback((nextUser) => {
+    const persistSession = useCallback((nextToken, nextUser) => {
+        setToken(nextToken || "");
         setUser(nextUser || null);
+
+        if (nextToken) {
+            localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
+        } else {
+            localStorage.removeItem(TOKEN_STORAGE_KEY);
+        }
+
         if (nextUser) {
             localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
         } else {
@@ -57,45 +57,103 @@ export function AuthProvider({ children }) {
         }
     }, []);
 
-    const login = useCallback(async (email, password) => {
-        setAuthLoading(true);
+    const logout = useCallback(() => {
         setAuthError("");
+        persistSession("", null);
+    }, [persistSession]);
 
-        try {
-            const response = await fetch(buildApiUrl("/api/users/login"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email, password })
-            });
+    const updateUser = useCallback(
+        (nextUser) => {
+            persistSession(token, nextUser || null);
+        },
+        [persistSession, token]
+    );
 
-            const data = await response.json();
-            if (!response.ok) {
-                const message = data.message || "Invalid email or password";
+    const login = useCallback(
+        async (email, password) => {
+            setAuthLoading(true);
+            setAuthError("");
+
+            try {
+                const response = await fetch(buildApiUrl("/api/users/login"), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email, password })
+                });
+
+                const data = await response.json();
+                if (!response.ok) {
+                    const message = data.message || "Invalid email or password";
+                    setAuthError(message);
+                    return { ok: false, message };
+                }
+
+                persistSession(data.token || "", data.user || null);
+                return { ok: true };
+            } catch (err) {
+                const message = err.message || "Unable to reach authentication server";
                 setAuthError(message);
                 return { ok: false, message };
+            } finally {
+                setAuthLoading(false);
+            }
+        },
+        [persistSession]
+    );
+
+    const register = useCallback(
+        async ({ email, password, profile }) => {
+            setAuthLoading(true);
+            setAuthError("");
+
+            const cleanedProfile = {
+                firstName: profile?.firstName?.trim() || "",
+                lastName: profile?.lastName?.trim() || ""
+            };
+            const trimmedMiddle = profile?.middleName?.trim() || "";
+            if (trimmedMiddle) {
+                cleanedProfile.middleName = trimmedMiddle;
             }
 
-            const nextToken = data.token || "";
-            const nextUser = data.user || null;
+            const requestBody = {
+                email: email.trim(),
+                password,
+                profile: cleanedProfile
+            };
 
-            setToken(nextToken);
-            setUser(nextUser);
-            localStorage.setItem(TOKEN_STORAGE_KEY, nextToken);
-            if (nextUser) {
-                localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(nextUser));
-            } else {
-                localStorage.removeItem(USER_STORAGE_KEY);
+            try {
+                const response = await fetch(buildApiUrl("/api/users/register"), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(requestBody)
+                });
+
+                const data = await response.json();
+                if (!response.ok) {
+                    const message = data.message || "Unable to create account";
+                    setAuthError(message);
+                    return { ok: false, message };
+                }
+
+                if (data.token) {
+                    persistSession(data.token, data.user || {
+                        email: requestBody.email,
+                        profile: cleanedProfile
+                    });
+                    return { ok: true, signedIn: true };
+                }
+
+                return await login(requestBody.email, password);
+            } catch (err) {
+                const message = err.message || "Unable to reach authentication server";
+                setAuthError(message);
+                return { ok: false, message };
+            } finally {
+                setAuthLoading(false);
             }
-
-            return { ok: true };
-        } catch (err) {
-            const message = err.message || "Unable to reach authentication server";
-            setAuthError(message);
-            return { ok: false, message };
-        } finally {
-            setAuthLoading(false);
-        }
-    }, []);
+        },
+        [login, persistSession]
+    );
 
     const authFetch = useCallback(
         async (url, options = {}) => {
@@ -133,10 +191,12 @@ export function AuthProvider({ children }) {
             authLoading,
             authError,
             login,
+            register,
             logout,
+            updateUser,
             authFetch
         }),
-        [token, user, authLoading, authError, login, logout, authFetch]
+        [token, user, authLoading, authError, login, register, logout, updateUser, authFetch]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

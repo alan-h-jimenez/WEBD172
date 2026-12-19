@@ -106,3 +106,29 @@ export function formatSignedPercent(pct) {
     const sign = pct > 0 ? "+" : "";
     return `${sign}${pct.toFixed(2)}%`;
 }
+
+/**
+ * Normalizes a note document so `id` is consistently available alongside
+ * uppercase `symbol`, `title`, `body`, and timestamps.
+ *
+ * @param {Object | null | undefined} note - Raw note object from API.
+ * @returns {Object | null} Normalized note object.
+ */
+export function normalizeNote(note) {
+    if (!note || typeof note !== "object") {
+        return null;
+    }
+
+    const id = note.id ?? note._id ?? "";
+    const symbol = typeof note.symbol === "string" ? note.symbol.trim().toUpperCase() : "";
+    const rawBody = note.body ?? note.content ?? note.text ?? note.note ?? "";
+
+    return {
+        ...note,
+        id: String(id),
+        symbol,
+        title: typeof note.title === "string" ? note.title : "",
+        body: typeof rawBody === "string" ? rawBody : String(rawBody || ""),
+        updatedAt: note.updatedAt || note.createdAt || null
+    };
+}

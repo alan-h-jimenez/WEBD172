@@ -1,7 +1,7 @@
 /**
- * Watchlist management and live snapshot pricing panel for authenticated users.
- * Loads user watchlist items, fetches snapshot pricing, and supports adding
- * or removing symbols while notifying parent views of watchlist changes.
+ * Watchlist parent component that manages watched ticker symbols and
+ * coordinates the full-width live snapshot bar, symbol add/list controls,
+ * and watchlist news feed.
  *
  * @module components/WatchlistPanel
  */
@@ -9,11 +9,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
-import {
-    extractSnapshotMetrics,
-    formatSignedPercent,
-    formatUsd
-} from "../utils/formatters";
+import { WatchlistTickerBar } from "./WatchlistTickerBar";
+import { NewsFeed } from "./NewsFeed";
 
 /**
  * Normalizes watchlist API responses into an array of uppercase symbol strings.
@@ -39,78 +36,29 @@ function parseWatchlistSymbols(payload) {
 }
 
 /**
- * Normalizes snapshot response payloads into a `{ [SYMBOL]: snapshotObject }` map.
- *
- * @param {any} payload - Response JSON from snapshots endpoint.
- * @returns {Object<string, Object>} Snapshot dictionary keyed by symbol.
- */
-function parseSnapshotsMap(payload) {
-    if (!payload || typeof payload !== "object") {
-        return {};
-    }
-    if (payload.snapshots && typeof payload.snapshots === "object") {
-        return payload.snapshots;
-    }
-    return payload;
-}
-
-/**
- * Renders the user's watchlist alongside snapshot pricing and add/remove controls.
+ * Renders the watchlist workspace layout: full-width ticker strip on top,
+ * symbol search/add & list on the left, and watchlist news on the right.
  *
  * @param {Object} props - Component props.
- * @param {() => void} [props.onWatchlistChanged] - Callback fired after watchlist mutations.
- * @param {(symbol: string) => void} [props.onSelectSymbol] - Optional handler when selecting a ticker.
- * @returns {JSX.Element} Watchlist and snapshot section.
+ * @param {(symbol: string) => void} [props.onSelectSymbol] - Optional ticker selection handler.
+ * @returns {JSX.Element} Watchlist workspace section.
  */
-export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
+export function WatchlistPanel({ onSelectSymbol }) {
     const { authFetch } = useAuth();
 
     const [symbols, setSymbols] = useState([]);
-    const [snapshots, setSnapshots] = useState({});
     const [newSymbol, setNewSymbol] = useState("");
+    const [newsRefreshKey, setNewsRefreshKey] = useState(0);
 
     const [loading, setLoading] = useState(true);
-    const [refreshingSnapshots, setRefreshingSnapshots] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState("");
 
-    const fetchSnapshotsForSymbols = useCallback(
-        async (symbolList, { isManualRefresh = false } = {}) => {
-            if (!symbolList.length) {
-                setSnapshots({});
-                return;
-            }
+    const bumpNewsFeed = useCallback(() => {
+        setNewsRefreshKey((prev) => prev + 1);
+    }, []);
 
-            if (isManualRefresh) {
-                setRefreshingSnapshots(true);
-            }
-
-            try {
-                const url = new URL(buildApiUrl("/api/market/snapshots"));
-                url.searchParams.set("q", symbolList.join(","));
-
-                const res = await authFetch(url.toString());
-                const data = await res.json();
-
-                if (!res.ok) {
-                    throw new Error(data.message || "Failed to load stock snapshots");
-                }
-
-                setSnapshots(parseSnapshotsMap(data));
-            } catch (err) {
-                if (err.status !== 401) {
-                    setError(err.message || "Unable to load stock snapshots");
-                }
-            } finally {
-                if (isManualRefresh) {
-                    setRefreshingSnapshots(false);
-                }
-            }
-        },
-        [authFetch]
-    );
-
-    const loadWatchlistAndSnapshots = useCallback(async () => {
+    const loadWatchlist = useCallback(async () => {
         setLoading(true);
         setError("");
 
@@ -122,9 +70,7 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
                 throw new Error(data.message || "Failed to load watchlist");
             }
 
-            const nextSymbols = parseWatchlistSymbols(data);
-            setSymbols(nextSymbols);
-            await fetchSnapshotsForSymbols(nextSymbols);
+            setSymbols(parseWatchlistSymbols(data));
         } catch (err) {
             if (err.status !== 401) {
                 setError(err.message || "Unable to load watchlist");
@@ -132,11 +78,11 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
         } finally {
             setLoading(false);
         }
-    }, [authFetch, fetchSnapshotsForSymbols]);
+    }, [authFetch]);
 
     useEffect(() => {
-        loadWatchlistAndSnapshots();
-    }, [loadWatchlistAndSnapshots]);
+        loadWatchlist();
+    }, [loadWatchlist]);
 
     async function handleAddSymbol(e) {
         e.preventDefault();
@@ -158,8 +104,8 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
             }
 
             setNewSymbol("");
-            await loadWatchlistAndSnapshots();
-            onWatchlistChanged?.();
+            await loadWatchlist();
+            bumpNewsFeed();
         } catch (err) {
             if (err.status !== 401) {
                 setError(err.message || `Unable to add ${cleaned}`);
@@ -169,101 +115,89 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
         }
     }
 
-    async function handleRemoveSymbol(symbolToRemove) {
-        setError("");
+    const handleRemoveSymbol = useCallback(
+        async (symbolToRemove) => {
+            setError("");
 
-        try {
-            const res = await authFetch(
-                buildApiUrl(`/api/watchlist/${encodeURIComponent(symbolToRemove)}`),
-                { method: "DELETE" }
-            );
+            try {
+                const res = await authFetch(
+                    buildApiUrl(`/api/watchlist/${encodeURIComponent(symbolToRemove)}`),
+                    { method: "DELETE" }
+                );
 
-            if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
-                throw new Error(data.message || `Could not remove ${symbolToRemove}`);
+                if (!res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    throw new Error(data.message || `Could not remove ${symbolToRemove}`);
+                }
+
+                setSymbols((prev) => prev.filter((s) => s !== symbolToRemove));
+                bumpNewsFeed();
+            } catch (err) {
+                if (err.status !== 401) {
+                    setError(err.message || `Unable to remove ${symbolToRemove}`);
+                }
             }
-
-            const remaining = symbols.filter((s) => s !== symbolToRemove);
-            setSymbols(remaining);
-            setSnapshots((prev) => {
-                const copy = { ...prev };
-                delete copy[symbolToRemove];
-                return copy;
-            });
-            onWatchlistChanged?.();
-        } catch (err) {
-            if (err.status !== 401) {
-                setError(err.message || `Unable to remove ${symbolToRemove}`);
-            }
-        }
-    }
+        },
+        [authFetch, bumpNewsFeed]
+    );
 
     return (
-        <section className="surface-card" aria-label="Watchlist and Snapshots">
-            <div className="news-toolbar">
-                <h2>Watchlist</h2>
-                <button
-                    type="button"
-                    className="btn-pill"
-                    onClick={() => fetchSnapshotsForSymbols(symbols, { isManualRefresh: true })}
-                    disabled={loading || refreshingSnapshots || symbols.length === 0}
-                >
-                    {refreshingSnapshots ? "Updating..." : "Refresh Prices"}
-                </button>
-            </div>
+        <div className="watchlist-layout">
+            <WatchlistTickerBar
+                symbols={symbols}
+                onSelectSymbol={onSelectSymbol}
+                onRemoveSymbol={handleRemoveSymbol}
+            />
 
-            <form onSubmit={handleAddSymbol} className="news-toolbar">
-                <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                    <label htmlFor="watchlist-symbol-input" className="news-summary">
-                        Add Ticker Symbol
-                    </label>
-                    <input
-                        id="watchlist-symbol-input"
-                        type="text"
-                        placeholder="e.g. AAPL"
-                        value={newSymbol}
-                        onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
-                        maxLength={10}
-                    />
-                </div>
-                <button
-                    type="submit"
-                    className="btn-primary"
-                    disabled={submitting || !newSymbol.trim()}
-                >
-                    {submitting ? "Adding..." : "Add"}
-                </button>
-            </form>
+            <div className="guest-grid">
+                <section className="surface-card" aria-label="Watchlist Symbols">
+                    <div className="news-toolbar">
+                        <h2>Watchlist</h2>
+                    </div>
 
-            {loading && <p className="news-summary">Loading watchlist...</p>}
+                    <form onSubmit={handleAddSymbol} className="news-toolbar">
+                        <div className="field" style={{ flex: 1, marginBottom: 0 }}>
+                            <label htmlFor="watchlist-symbol-input" className="news-summary">
+                                Search or Add Ticker
+                            </label>
+                            <input
+                                id="watchlist-symbol-input"
+                                type="text"
+                                placeholder="e.g. AAPL"
+                                value={newSymbol}
+                                onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
+                                maxLength={10}
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={submitting || !newSymbol.trim()}
+                        >
+                            {submitting ? "Adding..." : "Add"}
+                        </button>
+                    </form>
 
-            {error && (
-                <p className="error-text" role="alert">
-                    {error}
-                </p>
-            )}
+                    {loading && <p className="news-summary">Loading watchlist...</p>}
 
-            {!loading && symbols.length === 0 && !error && (
-                <p className="news-summary">
-                    Your watchlist is empty. Add a ticker symbol above to view live snapshot
-                    pricing and company news.
-                </p>
-            )}
+                    {error && (
+                        <p className="error-text" role="alert">
+                            {error}
+                        </p>
+                    )}
 
-            {!loading && symbols.length > 0 && (
-                <ul className="news-list">
-                    {symbols.map((symbol) => {
-                        const metrics = extractSnapshotMetrics(snapshots[symbol]);
-                        const pctText = formatSignedPercent(metrics.changePercent);
-                        const isPositive =
-                            typeof metrics.changePercent === "number" && metrics.changePercent > 0;
-                        const isNegative =
-                            typeof metrics.changePercent === "number" && metrics.changePercent < 0;
+                    {!loading && symbols.length === 0 && !error && (
+                        <p className="news-summary">
+                            Your watchlist is empty. Add a ticker symbol above to track live
+                            snapshots and news.
+                        </p>
+                    )}
 
-                        return (
-                            <li key={symbol} className="news-item">
-                                <div className="news-toolbar" style={{ marginBottom: "0.25rem" }}>
-                                    <div>
+                    {!loading && symbols.length > 0 && (
+                        <ul className="news-list">
+                            {symbols.map((symbol) => (
+                                <li key={symbol} className="news-item">
+                                    <div className="news-toolbar" style={{ marginBottom: 0 }}>
                                         {onSelectSymbol ? (
                                             <button
                                                 type="button"
@@ -275,23 +209,7 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
                                         ) : (
                                             <strong>{symbol}</strong>
                                         )}
-                                    </div>
 
-                                    <div className="category-pills">
-                                        <span>{formatUsd(metrics.price)}</span>
-                                        {pctText && (
-                                            <span
-                                                style={{
-                                                    color: isPositive
-                                                        ? "var(--accent-neon)"
-                                                        : isNegative
-                                                          ? "var(--danger-text)"
-                                                          : "var(--text-muted)"
-                                                }}
-                                            >
-                                                {pctText}
-                                            </span>
-                                        )}
                                         <button
                                             type="button"
                                             className="btn-pill"
@@ -301,12 +219,18 @@ export function WatchlistPanel({ onWatchlistChanged, onSelectSymbol }) {
                                             Remove
                                         </button>
                                     </div>
-                                </div>
-                            </li>
-                        );
-                    })}
-                </ul>
-            )}
-        </section>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </section>
+
+                <NewsFeed
+                    variant="watchlist"
+                    limit={12}
+                    refreshKey={newsRefreshKey}
+                />
+            </div>
+        </div>
     );
 }

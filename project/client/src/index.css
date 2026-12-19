@@ -81,6 +81,67 @@ body::before {
   min-height: 100vh;
 }
 
+.brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.brand-lockup__logo {
+  width: 2rem;
+  height: 2rem;
+}
+
+.app-wrapper {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-footer {
+  margin-top: auto;
+  border-top: 1px solid var(--border-subtle);
+  padding: 1rem 1.5rem;
+}
+
+.app-footer__inner {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+}
+
+.app-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  font-size: 0.875rem;
+}
+
+.app-footer__links a {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.app-footer__links a:visited {
+  color: var(--text-secondary);
+}
+
+.app-footer__links a:focus {
+  color: var(--accent-neon);
+}
+
+.app-footer__links a:hover {
+  color: var(--accent-emerald-hover);
+}
+
+.app-footer__links a:active {
+  color: var(--accent-emerald);
+}
+
 /* Shared Containers & Panels */
 .app-shell {
   max-width: var(--container-max);
@@ -134,6 +195,22 @@ body::before {
   .guest-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.watchlist-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.watchlist-ticker-bar {
+  width: 100%;
+}
+
+.watchlist-ticker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 0.75rem;
 }
 
 /* Forms & Controls */
@@ -318,4 +395,97 @@ body::before {
 
 .ticker-card__delta--flat {
   color: var(--text-muted);
+}
+
+.note-card-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  text-align: left;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.note-card-btn:hover,
+.note-card-btn:focus-visible {
+  border-color: var(--accent-neon);
+  outline: none;
+}
+
+.note-card-btn__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 5.5rem;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  line-height: 1.25;
+}
+
+.note-card-btn__symbol {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent-neon);
+}
+
+.note-card-btn__date {
+  color: var(--text-muted);
+}
+
+.note-card-btn__title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+
+/* Note Detail Pop-Up Modal */
+.note-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 13, 11, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  z-index: 50;
+}
+
+.note-modal-card {
+  width: 100%;
+  max-width: 600px;
+  max-height: 85vh;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.note-modal-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  color: var(--text-primary);
+  margin: 0.75rem 0 1.25rem;
+}
+
+.note-row-button {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-row-button:hover {
+  color: var(--accent-neon);
 }

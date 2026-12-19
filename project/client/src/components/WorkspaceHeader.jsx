@@ -22,7 +22,15 @@ export function WorkspaceHeader({ activeTab, onSelectTab }) {
     return (
         <header className="surface-card surface-card--accent news-toolbar">
             <div>
-                <h1>Stock Research Workspace</h1>
+                <div className="brand-lockup">
+                    <img
+                        src="../images/hex-logo.png"
+                        alt=""
+                        aria-hidden="true"
+                        className="brand-lockup__logo"
+                    />
+                    <h1>Signal &amp; Slate</h1>
+                </div>
                 <p className="news-summary">
                     Signed in as <strong>{user?.email || "Authenticated User"}</strong>
                 </p>
