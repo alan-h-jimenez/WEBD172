@@ -7,7 +7,10 @@ const cors = require("cors");
 const connectDB = require("./config/db");
 const userRoutes = require("./routes/userRoutes");
 const stockRoutes = require("./routes/stockRoutes");
+const marketRoutes = require("./routes/marketRoutes");
 const watchlistRoutes = require("./routes/watchlistRoutes");
+const noteRoutes = require("./routes/noteRoutes");
+const newsRoutes = require("./routes/newsRoutes");
 //const dashboardRoutes = require("./routes/dashboardRoutes");
 const errorHandler = require("./middleware/errorHandler");
 
@@ -33,8 +36,11 @@ app.get("/", (req, res) => {
 
 // Mount routes
 app.use("/api/users", userRoutes);
-app.use("/api/stocks", stockRoutes);
 app.use("/api/users", watchlistRoutes);
+app.use("/api/stocks", stockRoutes);
+app.use("/api/market", marketRoutes);
+app.use("/api/notes", noteRoutes);
+app.use("/api/news", newsRoutes);
 //app.use("/api/dashboard", dashboardRoutes);
 
 // Global error handler must stay last

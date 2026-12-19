@@ -1,0 +1,321 @@
+/* ==========================================================================
+   Baseline Theme Tokens & Shared UI Classes (Stock Research Workspace)
+   ========================================================================== */
+
+:root {
+  /* Backgrounds */
+  --bg-base: #090d0b;
+  --bg-surface: rgba(16, 24, 19, 0.86);
+  --bg-elevated: #16201a;
+  --bg-input: #0d1310;
+
+  /* Green / Neon Accents (paired with bottom glowing hexagon art) */
+  --accent-neon: #22ff77;
+  --accent-emerald: #10b981;
+  --accent-emerald-hover: #059669;
+  --accent-glow: rgba(34, 255, 119, 0.16);
+
+  /* Text */
+  --text-primary: #eef6f1;
+  --text-secondary: #c2d1c8;
+  --text-muted: #889c91;
+  --text-on-accent: #06110a;
+
+  /* Borders & Status */
+  --border-subtle: rgba(136, 156, 145, 0.22);
+  --border-accent: rgba(34, 255, 119, 0.48);
+  --danger-text: #ff6b6b;
+  --danger-bg: rgba(255, 107, 107, 0.12);
+
+  /* Radii & Spacing */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --container-max: 1120px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+/* Full-viewport dark canvas with bottom-anchored hexagon background image */
+body {
+  position: relative;
+  background-image: url("/images/hex-bg.png");
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  background-size: cover;
+  background-attachment: fixed;
+}
+
+/* Subtle top fade so upper content stays crisp even when hexes sit at the bottom */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(9, 13, 11, 0.72) 0%,
+    rgba(9, 13, 11, 0.35) 55%,
+    rgba(9, 13, 11, 0.18) 100%
+  );
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+  min-height: 100vh;
+}
+
+/* Shared Containers & Panels */
+.app-shell {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+.surface-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.5rem;
+  backdrop-filter: blur(8px);
+}
+
+.surface-card--accent {
+  border-color: var(--border-accent);
+  box-shadow: 0 0 28px var(--accent-glow);
+}
+
+/* Guest Mode Layout */
+.guest-page {
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 2.25rem 1.25rem 4rem;
+}
+
+.guest-header {
+  margin-bottom: 2rem;
+}
+
+.guest-header h1 {
+  margin: 0 0 0.4rem;
+  font-size: clamp(1.75rem, 3vw, 2.35rem);
+  letter-spacing: -0.02em;
+}
+
+.guest-header p {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.guest-grid {
+  display: grid;
+  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .guest-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Forms & Controls */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 1rem;
+}
+
+.field label {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.field input,
+.field textarea,
+.field select {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.field input:focus,
+.field textarea:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--accent-neon);
+  box-shadow: 0 0 0 3px var(--accent-glow);
+}
+
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.65rem 1.15rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: var(--accent-emerald);
+  color: var(--text-on-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-neon);
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-pill {
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 0.825rem;
+  cursor: pointer;
+}
+
+.btn-pill[aria-pressed="true"] {
+  border-color: var(--accent-neon);
+  background: var(--accent-glow);
+  color: var(--accent-neon);
+  font-weight: 600;
+}
+
+/* News Feed */
+.news-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.category-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.news-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.news-item {
+  padding: 0.9rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.news-meta {
+  display: flex;
+  gap: 0.75rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-bottom: 0.25rem;
+}
+
+.news-headline {
+  margin: 0 0 0.3rem;
+  font-size: 1rem;
+}
+
+.news-headline a {
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.news-headline a:hover {
+  color: var(--accent-neon);
+  text-decoration: underline;
+}
+
+.news-summary {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+}
+
+.error-text {
+  color: var(--danger-text);
+  background: var(--danger-bg);
+  border: 1px solid rgba(255, 107, 107, 0.35);
+  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+/* Ticker Snapshot Card */
+.ticker-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.ticker-card__symbol {
+  font-weight: 700;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.ticker-card__price {
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ticker-card__pct,
+.ticker-card__change {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ticker-card__delta--positive {
+  color: var(--accent-neon);
+}
+
+.ticker-card__delta--negative {
+  color: var(--danger-text);
+}
+
+.ticker-card__delta--flat {
+  color: var(--text-muted);
+}
