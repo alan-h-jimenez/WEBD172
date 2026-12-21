@@ -1,6 +1,7 @@
 /**
- * Express router for general market news (public) and watchlist
- * company news (authenticated), backed by `services/finnhubNewsService`.
+ * Express router for general market news (public) and watchlist/personalized
+ * news (authenticated), backed by `services/finnhubNewsService` and
+ * `services/alpacaNewsService`.
  *
  * @module routes/newsRoutes
  */
@@ -10,10 +11,8 @@ const { query, validationResult } = require("express-validator");
 
 const authenticateToken = require("../middleware/authenticateToken");
 const User = require("../models/User");
-const {
-    getGeneralMarketNews,
-    getWatchlistCompanyNews
-} = require("../services/finnhubNewsService");
+const { getGeneralMarketNews } = require("../services/finnhubNewsService");
+const { getAlpacaNews } = require("../services/alpacaNewsService");
 
 const router = express.Router();
 
@@ -61,8 +60,9 @@ router.get(
 );
 
 /**
- * Fetches company news for the authenticated user's watchlist symbols
- * or for an explicit comma-separated `?q=` ticker list.
+ * Fetches news for the authenticated user's watchlist symbols or an explicit
+ * comma-separated `?q=` ticker list via Alpaca (`GET /v1beta1/news`).
+ * Falls back to general market news when no symbols are present.
  *
  * @route GET /api/news/watchlist
  */
@@ -75,10 +75,20 @@ router.get(
             .trim()
             .isLength({ max: 200 })
             .withMessage("Query parameter 'q' is too long"),
+        query("start")
+            .optional()
+            .trim()
+            .isISO8601()
+            .withMessage("Start date must be a valid ISO-8601 date or timestamp"),
+        query("end")
+            .optional()
+            .trim()
+            .isISO8601()
+            .withMessage("End date must be a valid ISO-8601 date or timestamp"),
         query("limit")
             .optional()
-            .isInt({ min: 1, max: 30 })
-            .withMessage("Limit must be an integer between 1 and 30")
+            .isInt({ min: 1, max: 50 })
+            .withMessage("Limit must be an integer between 1 and 50")
             .toInt()
     ],
     async (req, res, next) => {
@@ -96,19 +106,24 @@ router.get(
                     .filter(Boolean);
             } else {
                 const user = await User.findById(req.user.userId).select("watchlist.symbol");
-                symbols = (user?.watchlist || []).map((item) => item.symbol);
+                symbols = (user?.watchlist || [])
+                    .map((item) => item.symbol)
+                    .filter(Boolean);
             }
 
             const uniqueSymbols = [...new Set(symbols)];
-            if (uniqueSymbols.length === 0) {
-                return res.json({ symbols: [], news: [] });
-            }
+            const limit = req.query.limit || 20;
 
-            const limit = req.query.limit || 15;
-            const news = await getWatchlistCompanyNews(uniqueSymbols, { daysBack: 7, limit });
+            const news = await getAlpacaNews({
+                symbols: uniqueSymbols,
+                start: req.query.start,
+                end: req.query.end,
+                limit
+            });
 
             res.json({
                 symbols: uniqueSymbols,
+                fallbackToGeneral: uniqueSymbols.length === 0,
                 news
             });
         } catch (error) {

@@ -132,3 +132,53 @@ export function normalizeNote(note) {
         updatedAt: note.updatedAt || note.createdAt || null
     };
 }
+
+/**
+ * Converts HTML news summaries (such as Forex market wrap-ups containing
+ * `<ul>`, `<li>`, `<p>`, and `<a>` tags) into clean readable text.
+ *
+ * @param {string | null | undefined} htmlOrText - Raw summary string.
+ * @returns {string} Clean plain-text summary with normalized whitespace.
+ */
+export function formatNewsSummary(htmlOrText) {
+    if (!htmlOrText || typeof htmlOrText !== "string") {
+        return "";
+    }
+
+    const trimmed = htmlOrText.trim();
+    if (!trimmed) {
+        return "";
+    }
+
+    if (typeof DOMParser === "undefined") {
+        return trimmed.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    }
+
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(trimmed, "text/html");
+
+    doc.querySelectorAll("script, style").forEach((el) => el.remove());
+
+    doc.querySelectorAll("li").forEach((li) => {
+        const text = (li.textContent || "").replace(/\s+/g, " ").trim();
+        if (text) {
+            li.textContent = `• ${text}\n`;
+        }
+    });
+
+    doc.querySelectorAll("p, h1, h2, h3, h4, h5, h6, br").forEach((el) => {
+        if (el.tagName === "BR") {
+            el.replaceWith("\n");
+        } else {
+            el.append("\n");
+        }
+    });
+
+    const rawText = doc.body?.textContent || "";
+    return rawText
+        .replace(/\r/g, "")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+}

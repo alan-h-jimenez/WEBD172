@@ -1,15 +1,15 @@
 /**
  * Reusable news feed component supporting public general market news
- * (`variant="market"`) and authenticated watchlist company news
+ * (`variant="market"`) and authenticated watchlist/general news
  * (`variant="watchlist"`).
  *
  * @module components/NewsFeed
  */
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
-import { formatHeadlineTime } from "../utils/formatters";
+import { formatHeadlineTime, formatNewsSummary } from "../utils/formatters";
 
 const NEWS_CATEGORIES = [
     { value: "general", label: "General" },
@@ -18,22 +18,59 @@ const NEWS_CATEGORIES = [
     { value: "merger", label: "Mergers" }
 ];
 
+const SUMMARY_PREVIEW_LIMIT = 280;
+
+/**
+ * Normalizes a symbol list into deduplicated uppercase ticker strings.
+ *
+ * @param {(string | { symbol?: string, exchange?: string | null })[]} [symbolsInput]
+ *   Raw symbol list from parent component.
+ * @returns {string[]} Clean uppercase symbols.
+ */
+function normalizeSymbols(symbolsInput) {
+    if (!Array.isArray(symbolsInput)) {
+        return [];
+    }
+
+    const cleaned = symbolsInput
+        .map((item) => {
+            const rawSymbol = typeof item === "string" ? item : item?.symbol;
+            return typeof rawSymbol === "string" ? rawSymbol.trim().toUpperCase() : "";
+        })
+        .filter(Boolean);
+
+    return [...new Set(cleaned)];
+}
+
 /**
  * Renders either general market news or authenticated watchlist news.
  *
- * @param {Object} props - Component props.
- * @param {"market" | "watchlist"} [props.variant="market"] - Feed mode.
- * @param {number} [props.limit] - Max articles to request.
+ * @param {Object} props Component props.
+ * @param {"market" | "watchlist"} [props.variant="market"] Feed mode.
+ * @param {(string | { symbol?: string, exchange?: string | null })[]} [props.symbols=[]]
+ *   Watched ticker symbols or objects passed from parent.
+ * @param {number} [props.limit] Max articles to request.
+ * @param {number} [props.refreshKey=0] External trigger to reload watchlist news.
  * @returns {JSX.Element} News feed section.
  */
-export function NewsFeed({ variant = "market", limit }) {
+export function NewsFeed({
+    variant = "market",
+    symbols = [],
+    limit,
+    refreshKey = 0
+}) {
     const { authFetch } = useAuth();
     const isWatchlist = variant === "watchlist";
-    const resolvedLimit = limit ?? (isWatchlist ? 12 : 8);
+    const resolvedLimit = limit ?? (isWatchlist ? 20 : 8);
+
+    const normalizedSymbols = useMemo(() => normalizeSymbols(symbols), [symbols]);
+    const symbolsQueryKey = normalizedSymbols.join(",");
 
     const [category, setCategory] = useState("general");
     const [articles, setArticles] = useState([]);
-    const [symbols, setSymbols] = useState([]);
+    const [activeSymbols, setActiveSymbols] = useState([]);
+    const [fallbackToGeneral, setFallbackToGeneral] = useState(false);
+    const [expandedIds, setExpandedIds] = useState({});
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
     const [reloadTick, setReloadTick] = useState(0);
@@ -42,8 +79,16 @@ export function NewsFeed({ variant = "market", limit }) {
         setReloadTick((prev) => prev + 1);
     }, []);
 
+    function toggleExpanded(articleId) {
+        setExpandedIds((prev) => ({
+            ...prev,
+            [articleId]: !prev[articleId]
+        }));
+    }
+
     useEffect(() => {
         let active = true;
+        const fallbackSymbols = symbolsQueryKey ? symbolsQueryKey.split(",") : [];
 
         async function fetchNews() {
             setLoading(true);
@@ -54,7 +99,11 @@ export function NewsFeed({ variant = "market", limit }) {
                 const url = new URL(buildApiUrl(endpoint));
                 url.searchParams.set("limit", String(resolvedLimit));
 
-                if (!isWatchlist) {
+                if (isWatchlist) {
+                    if (symbolsQueryKey) {
+                        url.searchParams.set("q", symbolsQueryKey);
+                    }
+                } else {
                     url.searchParams.set("category", category);
                 }
 
@@ -68,8 +117,15 @@ export function NewsFeed({ variant = "market", limit }) {
                 }
 
                 if (active) {
+                    const responseSymbols = Array.isArray(data.symbols)
+                        ? normalizeSymbols(data.symbols)
+                        : fallbackSymbols;
                     setArticles(Array.isArray(data.news) ? data.news : []);
-                    setSymbols(Array.isArray(data.symbols) ? data.symbols : []);
+                    setActiveSymbols(responseSymbols);
+                    setFallbackToGeneral(
+                        Boolean(data.fallbackToGeneral) || responseSymbols.length === 0
+                    );
+                    setExpandedIds({});
                 }
             } catch (err) {
                 if (active && err.status !== 401) {
@@ -86,7 +142,15 @@ export function NewsFeed({ variant = "market", limit }) {
         return () => {
             active = false;
         };
-    }, [isWatchlist, category, resolvedLimit, authFetch, reloadTick]);
+    }, [
+        isWatchlist,
+        symbolsQueryKey,
+        category,
+        resolvedLimit,
+        authFetch,
+        reloadTick,
+        refreshKey
+    ]);
 
     const headingText = isWatchlist ? "Watchlist News" : "Market News";
 
@@ -121,8 +185,16 @@ export function NewsFeed({ variant = "market", limit }) {
                 )}
             </div>
 
-            {isWatchlist && symbols.length > 0 && (
-                <p className="news-summary">Tracking: {symbols.join(", ")}</p>
+            {isWatchlist && activeSymbols.length > 0 && (
+                <p className="news-summary">Tracking: {activeSymbols.join(", ")}</p>
+            )}
+
+            {isWatchlist && !loading && activeSymbols.length === 0 && (
+                <p className="news-summary">
+                    {fallbackToGeneral
+                        ? "Showing general market news. Add symbols to your watchlist to filter by ticker."
+                        : "Add symbols to your watchlist to track company news."}
+                </p>
             )}
 
             {loading && (
@@ -142,7 +214,7 @@ export function NewsFeed({ variant = "market", limit }) {
             {!loading && !error && articles.length === 0 && (
                 <p className="news-summary">
                     {isWatchlist
-                        ? "No recent company headlines found. Add symbols to your watchlist to track company news."
+                        ? "No recent headlines found for this window."
                         : "No headlines available for this category right now."}
                 </p>
             )}
@@ -151,6 +223,14 @@ export function NewsFeed({ variant = "market", limit }) {
                 <ul className="news-list">
                     {articles.map((article) => {
                         const formattedTime = formatHeadlineTime(article.datetime);
+                        const cleanSummary = formatNewsSummary(article.summary);
+                        const isLong = cleanSummary.length > SUMMARY_PREVIEW_LIMIT;
+                        const isExpanded = Boolean(expandedIds[article.id]);
+                        const displaySummary =
+                            isLong && !isExpanded
+                                ? `${cleanSummary.slice(0, SUMMARY_PREVIEW_LIMIT).trimEnd()}...`
+                                : cleanSummary;
+
                         return (
                             <li key={article.id} className="news-item">
                                 <div className="news-meta">
@@ -173,8 +253,20 @@ export function NewsFeed({ variant = "market", limit }) {
                                         article.headline
                                     )}
                                 </h3>
-                                {article.summary && (
-                                    <p className="news-summary">{article.summary}</p>
+                                {displaySummary && (
+                                    <p className="news-summary news-summary--formatted">
+                                        {displaySummary}
+                                    </p>
+                                )}
+                                {isLong && (
+                                    <button
+                                        type="button"
+                                        className="btn-pill"
+                                        style={{ marginTop: "0.5rem" }}
+                                        onClick={() => toggleExpanded(article.id)}
+                                    >
+                                        {isExpanded ? "Show less" : "Show more"}
+                                    </button>
                                 )}
                             </li>
                         );

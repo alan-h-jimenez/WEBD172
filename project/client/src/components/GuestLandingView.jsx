@@ -1,7 +1,7 @@
 /**
- * Unauthenticated landing view featuring a product overview,
- * user sign-in and account registration forms, and general market news
- * from `GET /api/news`.
+ * Unauthenticated landing view featuring Signal & Slate branding,
+ * user sign-in, inactive-account reactivation, account registration,
+ * and general market news from `GET /api/news`.
  *
  * @module components/GuestLandingView
  */
@@ -36,12 +36,13 @@ function validatePassword(password) {
 }
 
 /**
- * Renders the guest landing view with login, registration, and general market news.
+ * Renders the guest landing view with login, inactive-account reactivation,
+ * registration, and general market news.
  *
  * @returns {JSX.Element} Guest landing view component.
  */
 export function GuestLandingView() {
-    const { login, register, authLoading, authError } = useAuth();
+    const { login, reactivate, register, authLoading, authError } = useAuth();
 
     const [mode, setMode] = useState("login"); // "login" | "register"
     const [firstName, setFirstName] = useState("");
@@ -50,22 +51,28 @@ export function GuestLandingView() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [validationError, setValidationError] = useState("");
+    const [inactiveAccountPrompt, setInactiveAccountPrompt] = useState(false);
 
     const isRegister = mode === "register";
 
     function handleModeChange(nextMode) {
         setMode(nextMode);
         setValidationError("");
+        setInactiveAccountPrompt(false);
     }
 
     async function handleSubmit(e) {
         e.preventDefault();
         setValidationError("");
+        setInactiveAccountPrompt(false);
 
         const trimmedEmail = email.trim();
 
         if (!isRegister) {
-            await login(trimmedEmail, password);
+            const result = await login(trimmedEmail, password);
+            if (!result.ok && result.status === 403) {
+                setInactiveAccountPrompt(true);
+            }
             return;
         }
 
@@ -84,6 +91,21 @@ export function GuestLandingView() {
                 lastName: lastName.trim()
             }
         });
+    }
+
+    async function handleReactivateAccount() {
+        setValidationError("");
+        const trimmedEmail = email.trim();
+
+        if (!trimmedEmail || !password) {
+            setValidationError("Enter your email and password above to reactivate your account.");
+            return;
+        }
+
+        const result = await reactivate(trimmedEmail, password);
+        if (result.ok) {
+            setInactiveAccountPrompt(false);
+        }
     }
 
     const displayedError = validationError || authError;
@@ -179,7 +201,12 @@ export function GuestLandingView() {
                                 type="email"
                                 autoComplete="email"
                                 value={email}
-                                onChange={(e) => setEmail(e.target.value)}
+                                onChange={(e) => {
+                                    setEmail(e.target.value);
+                                    if (inactiveAccountPrompt) {
+                                        setInactiveAccountPrompt(false);
+                                    }
+                                }}
                                 required
                             />
                         </div>
@@ -196,6 +223,9 @@ export function GuestLandingView() {
                                     if (validationError) {
                                         setValidationError("");
                                     }
+                                    if (inactiveAccountPrompt) {
+                                        setInactiveAccountPrompt(false);
+                                    }
                                 }}
                                 required
                             />
@@ -211,6 +241,23 @@ export function GuestLandingView() {
                             <p className="error-text" role="alert">
                                 {displayedError}
                             </p>
+                        )}
+
+                        {!isRegister && inactiveAccountPrompt && (
+                            <div className="ticker-card" style={{ marginBottom: "1rem" }}>
+                                <p className="news-summary" style={{ marginBottom: "0.75rem" }}>
+                                    Your account is currently inactive. Reactivate it now to restore
+                                    access and sign back in.
+                                </p>
+                                <button
+                                    type="button"
+                                    className="btn-primary"
+                                    onClick={handleReactivateAccount}
+                                    disabled={authLoading}
+                                >
+                                    {authLoading ? "Reactivating..." : "Reactivate Account"}
+                                </button>
+                            </div>
                         )}
 
                         <button type="submit" className="btn-primary" disabled={authLoading}>

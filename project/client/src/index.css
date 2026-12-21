@@ -489,3 +489,9 @@ body::before {
 .note-row-button:hover {
   color: var(--accent-neon);
 }
+
+.news-summary--formatted {
+  white-space: pre-line;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

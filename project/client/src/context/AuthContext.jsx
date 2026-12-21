@@ -1,6 +1,6 @@
 /**
  * Top-level authentication context managing JWT token, current user profile,
- * login/register/logout state transitions, and authenticated API request helpers.
+ * login/reactivate/register/logout state transitions, and authenticated API request helpers.
  *
  * @module context/AuthContext
  */
@@ -29,7 +29,7 @@ function loadStoredUser() {
 
 /**
  * Provides authentication state (`token`, `user`, `isAuthenticated`) and actions
- * (`login`, `register`, `logout`, `updateUser`, `authFetch`) to the React tree.
+ * (`login`, `reactivate`, `register`, `logout`, `updateUser`, `authFetch`) to the React tree.
  *
  * @param {{ children: React.ReactNode }} props - Component children.
  * @returns {JSX.Element} Context provider element.
@@ -85,15 +85,49 @@ export function AuthProvider({ children }) {
                 if (!response.ok) {
                     const message = data.message || "Invalid email or password";
                     setAuthError(message);
-                    return { ok: false, message };
+                    return { ok: false, status: response.status, message };
                 }
 
                 persistSession(data.token || "", data.user || null);
-                return { ok: true };
+                return { ok: true, status: response.status };
             } catch (err) {
                 const message = err.message || "Unable to reach authentication server";
                 setAuthError(message);
-                return { ok: false, message };
+                return { ok: false, status: 0, message };
+            } finally {
+                setAuthLoading(false);
+            }
+        },
+        [persistSession]
+    );
+
+    const reactivate = useCallback(
+        async (email, password) => {
+            setAuthLoading(true);
+            setAuthError("");
+
+            const trimmedEmail = email.trim();
+
+            try {
+                const response = await fetch(buildApiUrl("/api/users/reactivate"), {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ email: trimmedEmail, password })
+                });
+
+                const data = await response.json();
+                if (!response.ok) {
+                    const message = data.message || "Unable to reactivate account";
+                    setAuthError(message);
+                    return { ok: false, status: response.status, message };
+                }
+
+                persistSession(data.token || "", data.user || { email: trimmedEmail });
+                return { ok: true, status: response.status };
+            } catch (err) {
+                const message = err.message || "Unable to reach authentication server";
+                setAuthError(message);
+                return { ok: false, status: 0, message };
             } finally {
                 setAuthLoading(false);
             }
@@ -132,7 +166,7 @@ export function AuthProvider({ children }) {
                 if (!response.ok) {
                     const message = data.message || "Unable to create account";
                     setAuthError(message);
-                    return { ok: false, message };
+                    return { ok: false, status: response.status, message };
                 }
 
                 if (data.token) {
@@ -140,14 +174,14 @@ export function AuthProvider({ children }) {
                         email: requestBody.email,
                         profile: cleanedProfile
                     });
-                    return { ok: true, signedIn: true };
+                    return { ok: true, status: response.status, signedIn: true };
                 }
 
                 return await login(requestBody.email, password);
             } catch (err) {
                 const message = err.message || "Unable to reach authentication server";
                 setAuthError(message);
-                return { ok: false, message };
+                return { ok: false, status: 0, message };
             } finally {
                 setAuthLoading(false);
             }
@@ -191,12 +225,24 @@ export function AuthProvider({ children }) {
             authLoading,
             authError,
             login,
+            reactivate,
             register,
             logout,
             updateUser,
             authFetch
         }),
-        [token, user, authLoading, authError, login, register, logout, updateUser, authFetch]
+        [
+            token,
+            user,
+            authLoading,
+            authError,
+            login,
+            reactivate,
+            register,
+            logout,
+            updateUser,
+            authFetch
+        ]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -13,9 +13,44 @@ import { TickerSnapshotCard } from "./TickerSnapshotCard";
 const POLL_INTERVAL_MS = 1000;
 
 /**
+ * Normalizes watchlist items into `{ symbol, exchange }` entries.
+ *
+ * @param {any[]} items Raw items from parent component.
+ * @returns {{ symbol: string, exchange: string | null }[]}
+ */
+function normalizeWatchlistItems(items) {
+    if (!Array.isArray(items)) {
+        return [];
+    }
+
+    const seen = new Set();
+    const result = [];
+
+    for (const item of items) {
+        const rawSymbol = typeof item === "string" ? item : item?.symbol;
+        const symbol = typeof rawSymbol === "string" ? rawSymbol.trim().toUpperCase() : "";
+
+        if (!symbol || seen.has(symbol)) {
+            continue;
+        }
+
+        const rawExchange = typeof item === "object" && item !== null ? item.exchange : null;
+        const exchange =
+            typeof rawExchange === "string" && rawExchange.trim()
+                ? rawExchange.trim().toUpperCase()
+                : null;
+
+        seen.add(symbol);
+        result.push({ symbol, exchange });
+    }
+
+    return result;
+}
+
+/**
  * Normalizes snapshot response payloads into a `{ [SYMBOL]: snapshotObject }` map.
  *
- * @param {any} payload - Response JSON from snapshots endpoint.
+ * @param {any} payload Response JSON from snapshots endpoint.
  * @returns {Object<string, Object>} Snapshot dictionary keyed by symbol.
  */
 function parseSnapshotsMap(payload) {
@@ -31,13 +66,13 @@ function parseSnapshotsMap(payload) {
 /**
  * Renders live `TickerSnapshotCard` items across the full width and updates every second.
  *
- * @param {Object} props - Component props.
- * @param {string[]} props.symbols - Uppercase ticker symbols in the watchlist.
- * @param {(symbol: string) => void} [props.onSelectSymbol] - Optional ticker selection handler.
- * @param {(symbol: string) => void} [props.onRemoveSymbol] - Optional ticker removal handler.
+ * @param {Object} props Component props.
+ * @param {{ symbol: string, exchange?: string | null }[] | string[]} props.symbols
+ *   Watchlist entries in the watchlist.
+ * @param {(symbol: string) => void} [props.onRemoveSymbol] Optional ticker removal handler.
  * @returns {JSX.Element} Full-width live snapshot strip.
  */
-export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) {
+export function WatchlistTickerBar({ symbols = [], onRemoveSymbol }) {
     const { authFetch } = useAuth();
 
     const [snapshots, setSnapshots] = useState({});
@@ -45,12 +80,13 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
     const [isInitialLoad, setIsInitialLoad] = useState(false);
 
     const inFlightRef = useRef(false);
-    const activeSymbolsRef = useRef(symbols);
-    activeSymbolsRef.current = symbols;
+    const activeItemsRef = useRef([]);
 
     const fetchSnapshots = useCallback(
-        async (targetSymbols, showInitialSpinner = false) => {
-            if (!targetSymbols.length) {
+        async (targetItems, showInitialSpinner = false) => {
+            const symbolNames = targetItems.map((entry) => entry.symbol);
+
+            if (!symbolNames.length) {
                 setSnapshots({});
                 setPollError("");
                 setIsInitialLoad(false);
@@ -68,7 +104,7 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
 
             try {
                 const url = new URL(buildApiUrl("/api/market/snapshots"));
-                url.searchParams.set("q", targetSymbols.join(","));
+                url.searchParams.set("q", symbolNames.join(","));
 
                 const res = await authFetch(url.toString());
                 const data = await res.json();
@@ -80,8 +116,12 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
                 const map = parseSnapshotsMap(data);
                 setSnapshots((prev) => {
                     const next = {};
-                    for (const sym of activeSymbolsRef.current) {
-                        next[sym] = map[sym] ?? prev[sym] ?? { symbol: sym };
+                    for (const entry of activeItemsRef.current) {
+                        const sym = entry.symbol;
+                        next[sym] = map[sym] ?? prev[sym] ?? {
+                            symbol: sym,
+                            exchange: entry.exchange
+                        };
                     }
                     return next;
                 });
@@ -101,23 +141,28 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
     );
 
     useEffect(() => {
-        if (!symbols.length) {
+        const normalizedItems = normalizeWatchlistItems(symbols);
+        activeItemsRef.current = normalizedItems;
+
+        if (!normalizedItems.length) {
             setSnapshots({});
             setPollError("");
             setIsInitialLoad(false);
             return;
         }
 
-        fetchSnapshots(symbols, true);
+        fetchSnapshots(normalizedItems, true);
 
         const intervalId = window.setInterval(() => {
-            fetchSnapshots(activeSymbolsRef.current, false);
+            fetchSnapshots(activeItemsRef.current, false);
         }, POLL_INTERVAL_MS);
 
         return () => {
             window.clearInterval(intervalId);
         };
     }, [symbols, fetchSnapshots]);
+
+    const normalizedItems = normalizeWatchlistItems(symbols);
 
     return (
         <section
@@ -129,7 +174,7 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
                 <span className="news-summary">Updates every 1s</span>
             </div>
 
-            {isInitialLoad && symbols.length > 0 && (
+            {isInitialLoad && normalizedItems.length > 0 && (
                 <p className="news-summary">Loading snapshot prices...</p>
             )}
 
@@ -139,18 +184,20 @@ export function WatchlistTickerBar({ symbols, onSelectSymbol, onRemoveSymbol }) 
                 </p>
             )}
 
-            {symbols.length === 0 ? (
+            {normalizedItems.length === 0 ? (
                 <p className="news-summary">
                     No tickers in your watchlist yet. Add a symbol below to see live cards here.
                 </p>
             ) : (
                 <div className="watchlist-ticker-grid">
-                    {symbols.map((symbol) => (
+                    {normalizedItems.map((item) => (
                         <TickerSnapshotCard
-                            key={symbol}
-                            snapshot={snapshots[symbol]}
-                            fallbackSymbol={symbol}
-                            onSelect={onSelectSymbol}
+                            key={item.symbol}
+                            symbol={item.symbol}
+                            exchange={item.exchange}
+                            ticker={item}
+                            snapshot={snapshots[item.symbol]}
+                            fallbackSymbol={item.symbol}
                             onRemove={onRemoveSymbol}
                         />
                     ))}
