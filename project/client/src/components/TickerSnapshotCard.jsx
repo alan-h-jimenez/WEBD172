@@ -12,37 +12,24 @@ import { useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
 import { formatSignedPercent, formatUsd } from "../utils/formatters";
 
-const MODAL_STYLES = {
-    backdrop: {
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        backgroundColor: "rgba(15, 23, 42, 0.72)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "1.5rem",
-        overflowY: "auto"
-    },
-    dialog: {
-        position: "relative",
-        width: "100%",
-        maxWidth: "760px",
-        maxHeight: "88vh",
-        overflowY: "auto",
-        backgroundColor: "#ffffff",
-        color: "#0f172a",
-        borderRadius: "12px",
-        padding: "1.5rem",
-        boxShadow: "0 20px 50px rgba(0, 0, 0, 0.35)"
-    },
-    grid: {
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-        gap: "0.75rem",
-        marginTop: "0.75rem"
-    }
+const GRID_STYLE = {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+    gap: "0.75rem",
+    marginTop: "0.75rem"
 };
+
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
 
 function getApiErrorMessage(data, fallback) {
     if (Array.isArray(data?.errors) && data.errors.length > 0) {
@@ -156,11 +143,10 @@ export function TickerSnapshotCard({
     snapshot,
     symbol,
     exchange,
-    ticker,
-    fallbackSymbol,
-    onRemove
+    onRemove,
+    onCreateNote,
+    onDeleteNote
 }) {
-    console
     const { authFetch } = useAuth();
 
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -176,48 +162,50 @@ export function TickerSnapshotCard({
     const [notesError, setNotesError] = useState("");
     const [deletingNoteId, setDeletingNoteId] = useState(null);
 
-    const loadNotes = useCallback(async () => {
-        if (!symbol) {
-            setNotes([]);
-            return;
-        }
-
-        setLoadingNotes(true);
-        setNotesError("");
-
-        try {
-            const url = new URL(buildApiUrl("/api/notes"));
-            url.searchParams.set("symbol", symbol);
-
-            const res = await authFetch(url.toString());
-            const data = await res.json().catch(() => ({}));
-
-            if (res.status === 401) {
+    const loadNotes = useCallback(
+        async (signal) => {
+            if (!symbol) {
+                setNotes([]);
                 return;
             }
 
-            if (!res.ok) {
-                throw new Error(getApiErrorMessage(data, `Failed to load notes for ${symbol}`));
-            }
+            setLoadingNotes(true);
+            setNotesError("");
 
-            setNotes(parseNotesResponse(data, symbol));
-        } catch (err) {
-            if (err?.status !== 401) {
-                setNotesError(err instanceof Error ? err.message : "Unable to load notes");
-            }
-        } finally {
-            setLoadingNotes(false);
-        }
-    }, [authFetch, symbol]);
+            try {
+                const url = new URL(buildApiUrl("/api/notes"));
+                url.searchParams.set("symbol", symbol);
 
-    function errStatus(err) {
-        return err?.status;
-    }
+                const res = await authFetch(url.toString(), { signal });
+                const data = await parseJsonSafe(res);
+
+                if (res.status === 401 || signal?.aborted) {
+                    return;
+                }
+
+                if (!res.ok) {
+                    throw new Error(getApiErrorMessage(data, `Failed to load notes for ${symbol}`));
+                }
+
+                setNotes(parseNotesResponse(data, symbol));
+            } catch (err) {
+                if (!signal?.aborted && err?.name !== "AbortError" && err?.status !== 401) {
+                    setNotesError(err instanceof Error ? err.message : "Unable to load notes");
+                }
+            } finally {
+                if (!signal?.aborted) {
+                    setLoadingNotes(false);
+                }
+            }
+        },
+        [authFetch, symbol]
+    );
 
     useEffect(() => {
-        if (isModalOpen && symbol) {
-            loadNotes();
-        }
+        if (!isModalOpen || !symbol) return;
+        const controller = new AbortController();
+        loadNotes(controller.signal);
+        return () => controller.abort();
     }, [isModalOpen, symbol, loadNotes]);
 
     const closeModal = useCallback(() => {
@@ -299,14 +287,16 @@ export function TickerSnapshotCard({
                     method: "POST",
                     body: JSON.stringify(payload)
                 });
-                const data = await response.json().catch(() => ({}));
+                const data = await parseJsonSafe(response);
 
                 if (response.status === 401) {
                     return;
                 }
 
                 if (!response.ok) {
-                    throw new Error(getApiErrorMessage(data, `Failed to save note (${response.status})`));
+                    throw new Error(
+                        getApiErrorMessage(data, `Failed to save note (${response.status})`)
+                    );
                 }
 
                 savedRecord = data?.note && typeof data.note === "object" ? data.note : data;
@@ -357,7 +347,7 @@ export function TickerSnapshotCard({
                     return;
                 }
                 if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
+                    const data = await parseJsonSafe(res);
                     throw new Error(getApiErrorMessage(data, "Failed to delete note"));
                 }
             }
@@ -378,12 +368,14 @@ export function TickerSnapshotCard({
         try {
             await onRemove(symbol);
             closeModal();
+        } catch {
+            // Error state is surfaced by parent handler
         } finally {
             setRemoving(false);
         }
     }
 
-    const modalContent = isModalOpen ? (
+    const modalContent = (
         <div
             className="note-modal-backdrop"
             role="dialog"
@@ -493,7 +485,7 @@ export function TickerSnapshotCard({
                 <section aria-label={`${symbol} detailed market data`} className="ticker-modal__section">
                     <h4>Market Snapshot</h4>
 
-                    <div className="ticker-modal__grid" style={MODAL_STYLES.grid}>
+                    <div className="ticker-modal__grid" style={GRID_STYLE}>
                         <div>
                             <span className="news-summary">Latest Price</span>
                             <div><strong>{formatUsd(price)}</strong></div>
@@ -581,6 +573,11 @@ export function TickerSnapshotCard({
                     <h4>Notes ({notes.length})</h4>
 
                     {loadingNotes && <p className="news-summary">Loading notes...</p>}
+                    {notesError && (
+                        <p className="error-text" role="alert">
+                            {notesError}
+                        </p>
+                    )}
                     {!loadingNotes && notes.length === 0 ? (
                         <p className="news-summary">
                             No notes for {symbol} yet. Click &ldquo;Create Note&rdquo; above to add one.
@@ -621,7 +618,7 @@ export function TickerSnapshotCard({
                 </section>
             </div>
         </div>
-    ) : null;
+    );
 
     return (
         <>
@@ -648,7 +645,9 @@ export function TickerSnapshotCard({
                 </div>
             </button>
 
-            {typeof document !== "undefined" && createPortal(modalContent, document.body)}
+            {isModalOpen &&
+                typeof document !== "undefined" &&
+                createPortal(modalContent, document.body)}
         </>
     );
 }

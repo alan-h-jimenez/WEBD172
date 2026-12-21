@@ -8,23 +8,29 @@
 import React from "react";
 import { useAuth } from "../context/AuthContext";
 
-/**
- * Renders the authenticated top bar and mode tabs.
- *
- * @param {Object} props - Component props.
- * @param {"workspace" | "all-notes" | "account"} props.activeTab - Currently active tab.
- * @param {(tab: "workspace" | "all-notes" | "account") => void} props.onSelectTab - Tab change handler.
- * @returns {JSX.Element} Workspace header element.
- */
+function formatUserDisplayName(user) {
+    const profile = user?.profile;
+    const parts = [profile?.firstName, profile?.middleName, profile?.lastName]
+        .map((part) => (typeof part === "string" ? part.trim() : ""))
+        .filter(Boolean);
+
+    if (parts.length > 0) {
+        return parts.join(" ");
+    }
+
+    return profile?.firstName?.trim() || user?.email || "Authenticated User";
+}
+
 export function WorkspaceHeader({ activeTab, onSelectTab }) {
-    const { user, logout } = useAuth();
+    const { user, profileLoading, logout } = useAuth();
+    const displayName = formatUserDisplayName(user);
 
     return (
         <header className="surface-card surface-card--accent news-toolbar">
             <div>
                 <div className="brand-lockup">
                     <img
-                        src="../images/hex-logo.png"
+                        src="/images/hex-logo.png"
                         alt=""
                         aria-hidden="true"
                         className="brand-lockup__logo"
@@ -32,7 +38,8 @@ export function WorkspaceHeader({ activeTab, onSelectTab }) {
                     <h1>Signal &amp; Slate</h1>
                 </div>
                 <p className="news-summary">
-                    Signed in as <strong>{user?.email || "Authenticated User"}</strong>
+                    Signed in as{" "}
+                    <strong>{profileLoading && !user?.profile?.firstName ? "Loading..." : displayName}</strong>
                 </p>
             </div>
 

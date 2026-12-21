@@ -6,10 +6,22 @@
  * @module components/TickerSearchPanel
  */
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
 import { TickerSearchResultItem } from "./TickerSearchResultItem";
+
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
 
 /**
  * Normalizes search API response payloads into an array of result items.
@@ -29,7 +41,7 @@ function parseSearchResults(payload) {
  * `TickerSearchResultItem` entries.
  *
  * @param {Object} props - Component props.
- * @param {string[]} [props.watchedSymbols=[]] - Symbols already in the watchlist.
+ * @param {(string | { symbol?: string })[]} [props.watchedSymbols=[]] - Symbols already in the watchlist.
  * @param {(symbol: string, fallbackExchange?: string) => Promise<void> | void} props.onAddSymbol - Watchlist add callback.
  * @returns {JSX.Element} Ticker search section element.
  */
@@ -43,14 +55,35 @@ export function TickerSearchPanel({ watchedSymbols = [], onAddSymbol }) {
     const [addingSymbol, setAddingSymbol] = useState("");
     const [error, setError] = useState("");
 
-    const watchedSet = new Set(
-        watchedSymbols.map((sym) => (typeof sym === "string" ? sym.trim().toUpperCase() : ""))
-    );
+    const searchControllerRef = useRef(null);
+
+    const watchedSet = useMemo(() => {
+        const set = new Set();
+        for (const entry of watchedSymbols) {
+            const raw = typeof entry === "string" ? entry : entry?.symbol;
+            if (typeof raw === "string" && raw.trim()) {
+                set.add(raw.trim().toUpperCase());
+            }
+        }
+        return set;
+    }, [watchedSymbols]);
+
+    useEffect(() => {
+        return () => {
+            if (searchControllerRef.current) {
+                searchControllerRef.current.abort();
+            }
+        };
+    }, []);
 
     function handleClear() {
+        if (searchControllerRef.current) {
+            searchControllerRef.current.abort();
+        }
         setQuery("");
         setResults([]);
         setHasSearched(false);
+        setSearching(false);
         setError("");
     }
 
@@ -58,6 +91,12 @@ export function TickerSearchPanel({ watchedSymbols = [], onAddSymbol }) {
         e.preventDefault();
         const trimmed = query.trim();
         if (!trimmed || searching) return;
+
+        if (searchControllerRef.current) {
+            searchControllerRef.current.abort();
+        }
+        const controller = new AbortController();
+        searchControllerRef.current = controller;
 
         setSearching(true);
         setHasSearched(true);
@@ -67,20 +106,25 @@ export function TickerSearchPanel({ watchedSymbols = [], onAddSymbol }) {
             const url = new URL(buildApiUrl("/api/market/search"));
             url.searchParams.set("q", trimmed);
 
-            const res = await authFetch(url.toString());
-            const data = await res.json();
+            const res = await authFetch(url.toString(), { signal: controller.signal });
+            const data = await parseJsonSafe(res);
 
             if (!res.ok) {
                 throw new Error(data.message || "Failed to search tickers");
             }
 
-            setResults(parseSearchResults(data));
+            if (!controller.signal.aborted) {
+                setResults(parseSearchResults(data));
+            }
         } catch (err) {
-            if (err.status !== 401) {
-                setError(err.message || "Unable to search tickers");
+            if (!controller.signal.aborted && err?.name !== "AbortError" && err?.status !== 401) {
+                setError(err?.message || "Unable to search tickers");
+                setResults([]);
             }
         } finally {
-            setSearching(false);
+            if (!controller.signal.aborted) {
+                setSearching(false);
+            }
         }
     }
 
@@ -109,11 +153,12 @@ export function TickerSearchPanel({ watchedSymbols = [], onAddSymbol }) {
                 <h2>Search Tickers</h2>
             </div>
 
+            <label htmlFor="ticker-search-input" className="news-summary">
+                Symbol or Company Name
+            </label>
             <form onSubmit={handleSearchSubmit} className="news-toolbar">
                 <div className="field" style={{ flex: 1, marginBottom: 0 }}>
-                    <label htmlFor="ticker-search-input" className="news-summary">
-                        Symbol or Company Name
-                    </label>
+                    
                     <input
                         id="ticker-search-input"
                         type="text"

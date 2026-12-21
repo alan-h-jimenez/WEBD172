@@ -21,6 +21,44 @@ const NEWS_CATEGORIES = [
 const SUMMARY_PREVIEW_LIMIT = 280;
 
 /**
+ * Safely parses JSON from a `Response` without throwing on non-JSON bodies.
+ *
+ * @param {Response} response - Fetch API response object.
+ * @returns {Promise<Object>} Parsed JSON object or empty object.
+ */
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * Validates that an external article URL uses `http:` or `https:`.
+ *
+ * @param {string | null | undefined} rawUrl - Candidate article URL.
+ * @returns {string} Safe URL string, or empty string if invalid/disallowed.
+ */
+function getSafeArticleUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== "string") {
+        return "";
+    }
+    try {
+        const parsed = new URL(rawUrl);
+        return parsed.protocol === "http:" || parsed.protocol === "https:"
+            ? parsed.toString()
+            : "";
+    } catch {
+        return "";
+    }
+}
+
+/**
  * Normalizes a symbol list into deduplicated uppercase ticker strings.
  *
  * @param {(string | { symbol?: string, exchange?: string | null })[]} [symbolsInput]
@@ -79,20 +117,23 @@ export function NewsFeed({
         setReloadTick((prev) => prev + 1);
     }, []);
 
-    function toggleExpanded(articleId) {
+    function toggleExpanded(articleKey) {
         setExpandedIds((prev) => ({
             ...prev,
-            [articleId]: !prev[articleId]
+            [articleKey]: !prev[articleKey]
         }));
     }
 
     useEffect(() => {
-        let active = true;
-        const fallbackSymbols = symbolsQueryKey ? symbolsQueryKey.split(",") : [];
+        const controller = new AbortController();
 
         async function fetchNews() {
             setLoading(true);
             setError("");
+            setArticles([]);
+            setActiveSymbols([]);
+            setFallbackToGeneral(false);
+            setExpandedIds({});
 
             try {
                 const endpoint = isWatchlist ? "/api/news/watchlist" : "/api/news";
@@ -107,32 +148,41 @@ export function NewsFeed({
                     url.searchParams.set("category", category);
                 }
 
+                const fetchOptions = { signal: controller.signal };
                 const response = isWatchlist
-                    ? await authFetch(url.toString())
-                    : await fetch(url.toString());
+                    ? await authFetch(url.toString(), fetchOptions)
+                    : await fetch(url.toString(), fetchOptions);
 
-                const data = await response.json();
+                const data = await parseJsonSafe(response);
                 if (!response.ok) {
                     throw new Error(data.message || "Failed to load news headlines");
                 }
 
-                if (active) {
+                if (!controller.signal.aborted) {
+                    const fallbackSymbols =
+                        isWatchlist && symbolsQueryKey ? symbolsQueryKey.split(",") : [];
                     const responseSymbols = Array.isArray(data.symbols)
                         ? normalizeSymbols(data.symbols)
                         : fallbackSymbols;
+
                     setArticles(Array.isArray(data.news) ? data.news : []);
-                    setActiveSymbols(responseSymbols);
+                    setActiveSymbols(isWatchlist ? responseSymbols : []);
                     setFallbackToGeneral(
-                        Boolean(data.fallbackToGeneral) || responseSymbols.length === 0
+                        isWatchlist
+                            ? Boolean(data.fallbackToGeneral) || responseSymbols.length === 0
+                            : false
                     );
-                    setExpandedIds({});
                 }
             } catch (err) {
-                if (active && err.status !== 401) {
+                if (
+                    !controller.signal.aborted &&
+                    err.name !== "AbortError" &&
+                    err.status !== 401
+                ) {
                     setError(err.message || "Unable to load news headlines");
                 }
             } finally {
-                if (active) {
+                if (!controller.signal.aborted) {
                     setLoading(false);
                 }
             }
@@ -140,7 +190,7 @@ export function NewsFeed({
 
         fetchNews();
         return () => {
-            active = false;
+            controller.abort();
         };
     }, [
         isWatchlist,
@@ -221,18 +271,22 @@ export function NewsFeed({
 
             {!loading && !error && articles.length > 0 && (
                 <ul className="news-list">
-                    {articles.map((article) => {
+                    {articles.map((article, idx) => {
+                        const articleKey =
+                            article.id ??
+                            `${article.symbol || "mkt"}-${article.url || article.headline}-${idx}`;
+                        const safeUrl = getSafeArticleUrl(article.url);
                         const formattedTime = formatHeadlineTime(article.datetime);
                         const cleanSummary = formatNewsSummary(article.summary);
                         const isLong = cleanSummary.length > SUMMARY_PREVIEW_LIMIT;
-                        const isExpanded = Boolean(expandedIds[article.id]);
+                        const isExpanded = Boolean(expandedIds[articleKey]);
                         const displaySummary =
                             isLong && !isExpanded
                                 ? `${cleanSummary.slice(0, SUMMARY_PREVIEW_LIMIT).trimEnd()}...`
                                 : cleanSummary;
 
                         return (
-                            <li key={article.id} className="news-item">
+                            <li key={articleKey} className="news-item">
                                 <div className="news-meta">
                                     {isWatchlist && article.symbol && (
                                         <strong>{article.symbol}</strong>
@@ -241,11 +295,11 @@ export function NewsFeed({
                                     {formattedTime && <span>{formattedTime}</span>}
                                 </div>
                                 <h3 className="news-headline">
-                                    {article.url ? (
+                                    {safeUrl ? (
                                         <a
-                                            href={article.url}
+                                            href={safeUrl}
                                             target="_blank"
-                                            rel="noreferrer"
+                                            rel="noopener noreferrer"
                                         >
                                             {article.headline}
                                         </a>
@@ -263,7 +317,8 @@ export function NewsFeed({
                                         type="button"
                                         className="btn-pill"
                                         style={{ marginTop: "0.5rem" }}
-                                        onClick={() => toggleExpanded(article.id)}
+                                        onClick={() => toggleExpanded(articleKey)}
+                                        aria-expanded={isExpanded}
                                     >
                                         {isExpanded ? "Show less" : "Show more"}
                                     </button>

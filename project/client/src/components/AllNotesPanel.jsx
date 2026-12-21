@@ -5,10 +5,28 @@
  * @module components/AllNotesPanel
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
 import { formatHeadlineTime, normalizeNote } from "../utils/formatters";
+
+/**
+ * Safely parses JSON from a `Response` without throwing on non-JSON bodies.
+ *
+ * @param {Response} response - Fetch API response object.
+ * @returns {Promise<Object>} Parsed JSON object or empty object.
+ */
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
 
 /**
  * Parses a list of normalized notes from an API payload.
@@ -47,30 +65,53 @@ export function AllNotesPanel() {
     const [savingEdit, setSavingEdit] = useState(false);
     const [deletingId, setDeletingId] = useState(null);
 
+    const loadControllerRef = useRef(null);
+
     const loadAllNotes = useCallback(async () => {
+        if (loadControllerRef.current) {
+            loadControllerRef.current.abort();
+        }
+        const controller = new AbortController();
+        loadControllerRef.current = controller;
+
         setLoading(true);
         setError("");
 
         try {
-            const res = await authFetch(buildApiUrl("/api/notes"));
-            const data = await res.json();
+            const res = await authFetch(buildApiUrl("/api/notes"), {
+                signal: controller.signal
+            });
+            const data = await parseJsonSafe(res);
 
             if (!res.ok) {
                 throw new Error(data.message || "Failed to load research notes");
             }
 
-            setNotes(parseNotesList(data));
+            if (!controller.signal.aborted) {
+                setNotes(parseNotesList(data));
+            }
         } catch (err) {
-            if (err.status !== 401) {
+            if (
+                !controller.signal.aborted &&
+                err.name !== "AbortError" &&
+                err.status !== 401
+            ) {
                 setError(err.message || "Unable to load research notes");
             }
         } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) {
+                setLoading(false);
+            }
         }
     }, [authFetch]);
 
     useEffect(() => {
         loadAllNotes();
+        return () => {
+            if (loadControllerRef.current) {
+                loadControllerRef.current.abort();
+            }
+        };
     }, [loadAllNotes]);
 
     const visibleNotes = useMemo(() => {
@@ -89,6 +130,7 @@ export function AllNotesPanel() {
         setIsEditingModal(false);
         setEditTitle("");
         setEditBody("");
+        setError("");
     }, []);
 
     useEffect(() => {
@@ -123,8 +165,6 @@ export function AllNotesPanel() {
         e.preventDefault();
         if (savingEdit) return;
 
-        console.log("Title: " + editTitle);
-        console.log("Body: " + editBody);
         const trimmedTitle = editTitle.trim();
         const trimmedBody = editBody.trim();
         if (!trimmedTitle || !trimmedBody) {
@@ -136,7 +176,6 @@ export function AllNotesPanel() {
         setError("");
 
         try {
-            console.log("Note ID: " + noteId);
             const res = await authFetch(
                 buildApiUrl(`/api/notes/${encodeURIComponent(noteId)}`),
                 {
@@ -147,7 +186,7 @@ export function AllNotesPanel() {
                     })
                 }
             );
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (!res.ok) {
                 throw new Error(data.message || "Failed to update note");
@@ -190,7 +229,7 @@ export function AllNotesPanel() {
             );
 
             if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
+                const data = await parseJsonSafe(res);
                 throw new Error(data.message || "Failed to delete note");
             }
 
@@ -263,10 +302,14 @@ export function AllNotesPanel() {
                                 >
                                     <span className="note-card-btn__meta">
                                         {note.symbol && (
-                                            <span className="note-card-btn__symbol">{note.symbol}</span>
+                                            <span className="note-card-btn__symbol">
+                                                {note.symbol}
+                                            </span>
                                         )}
                                         {timestampLabel && (
-                                            <span className="note-card-btn__date">{timestampLabel}</span>
+                                            <span className="note-card-btn__date">
+                                                {timestampLabel}
+                                            </span>
                                         )}
                                     </span>
 
@@ -309,6 +352,7 @@ export function AllNotesPanel() {
                                 type="button"
                                 className="btn-pill"
                                 onClick={closeModal}
+                                aria-label="Close note details"
                             >
                                 Close
                             </button>
@@ -356,7 +400,10 @@ export function AllNotesPanel() {
                                     <button
                                         type="button"
                                         className="btn-pill"
-                                        onClick={() => setIsEditingModal(false)}
+                                        onClick={() => {
+                                            setIsEditingModal(false);
+                                            setError("");
+                                        }}
                                         disabled={savingEdit}
                                     >
                                         Cancel

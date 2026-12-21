@@ -1,5 +1,6 @@
 /**
- * Express router for searching tradable common stocks and fetching stock details via Finnhub.
+ * Express router for searching tradable common stocks, fetching stock details
+ * via Finnhub, and querying Alpaca snapshots and market clock status.
  *
  * @module routes/marketRoutes
  */
@@ -8,6 +9,7 @@ const express = require("express");
 const { query, validationResult } = require("express-validator");
 const authenticateToken = require("../middleware/authenticateToken");
 const normalizeExchange = require("../utils/normalizeExchange");
+const { getMarketClock } = require("../services/alpacaMarketStatus");
 
 const router = express.Router();
 
@@ -65,9 +67,8 @@ router.get(
             const data = await response.json();
             const rawMatches = Array.isArray(data.result) ? data.result : [];
 
-            console.log("Raw: " + rawMatches);
             const results = rawMatches
-                .filter((item) => item && item.type == "Common Stock")
+                .filter((item) => item && item.type === "Common Stock")
                 .map((item) => ({
                     symbol: (item.symbol || "").toUpperCase(),
                     displaySymbol: (item.displaySymbol || item.symbol || "").toUpperCase(),
@@ -156,6 +157,43 @@ router.get(
                     timestamp: quote.t ?? null
                 }
             });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+/**
+ * Fetches US equity market clock status from Alpaca (`/v2/clock`), optionally
+ * bypassing the service cache via `?refresh=true`.
+ *
+ * @route GET /api/market/clock
+ * @param {import("express").Request} req - Express request.
+ * @param {import("express").Response} res - Express response returning `{ clock }`.
+ * @param {import("express").NextFunction} next - Express error-forwarding middleware callback.
+ * @returns {Promise<void>}
+ */
+router.get(
+    "/clock",
+    authenticateToken,
+    [
+        query("refresh")
+            .optional()
+            .isIn(["true", "false", "1", "0"])
+            .withMessage("Query parameter 'refresh' must be a boolean")
+    ],
+    async (req, res, next) => {
+        try {
+            const errors = validationResult(req);
+            if (!errors.isEmpty()) {
+                return res.status(400).json({ errors: errors.array() });
+            }
+
+            const forceRefresh =
+                req.query.refresh === "true" || req.query.refresh === "1";
+
+            const clock = await getMarketClock({ forceRefresh });
+            res.json({ clock });
         } catch (error) {
             next(error);
         }

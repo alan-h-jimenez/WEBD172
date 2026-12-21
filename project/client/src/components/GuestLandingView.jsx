@@ -42,7 +42,15 @@ function validatePassword(password) {
  * @returns {JSX.Element} Guest landing view component.
  */
 export function GuestLandingView() {
-    const { login, reactivate, register, authLoading, authError } = useAuth();
+    const {
+        login,
+        reactivate,
+        register,
+        authLoading,
+        authError,
+        sessionExpired,
+        clearSessionNotice
+    } = useAuth();
 
     const [mode, setMode] = useState("login"); // "login" | "register"
     const [firstName, setFirstName] = useState("");
@@ -59,12 +67,14 @@ export function GuestLandingView() {
         setMode(nextMode);
         setValidationError("");
         setInactiveAccountPrompt(false);
+        clearSessionNotice();
     }
 
     async function handleSubmit(e) {
         e.preventDefault();
         setValidationError("");
         setInactiveAccountPrompt(false);
+        clearSessionNotice();
 
         const trimmedEmail = email.trim();
 
@@ -95,6 +105,7 @@ export function GuestLandingView() {
 
     async function handleReactivateAccount() {
         setValidationError("");
+        clearSessionNotice();
         const trimmedEmail = email.trim();
 
         if (!trimmedEmail || !password) {
@@ -108,7 +119,8 @@ export function GuestLandingView() {
         }
     }
 
-    const displayedError = validationError || authError;
+    // Avoid duplicating the expiry notice in both the banner and inline error slot
+    const displayedError = validationError || (sessionExpired ? "" : authError);
 
     return (
         <main className="guest-page">
@@ -151,6 +163,33 @@ export function GuestLandingView() {
                             </button>
                         </div>
                     </div>
+
+                    {sessionExpired && (
+                        <div
+                            className="ticker-card"
+                            role="status"
+                            aria-live="polite"
+                            style={{
+                                marginBottom: "1rem",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: "0.75rem"
+                            }}
+                        >
+                            <p className="news-summary" style={{ margin: 0 }}>
+                                {authError || "Your session expired. Please sign in again."}
+                            </p>
+                            <button
+                                type="button"
+                                className="btn-pill"
+                                onClick={clearSessionNotice}
+                                aria-label="Dismiss session expired notice"
+                            >
+                                Dismiss
+                            </button>
+                        </div>
+                    )}
 
                     <form onSubmit={handleSubmit}>
                         {isRegister && (

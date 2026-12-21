@@ -6,10 +6,28 @@
  */
 
 import React, { useCallback, useEffect, useState } from "react";
-import { useAuth } from "../context/AuthContext";
+import { normalizeUserPayload, useAuth } from "../context/AuthContext";
 import { buildApiUrl } from "../config/api";
 
 const MIN_PASSWORD_LENGTH = 10;
+
+/**
+ * Safely parses JSON from a `Response` without throwing on non-JSON bodies.
+ *
+ * @param {Response} response - Fetch API response object.
+ * @returns {Promise<Object>} Parsed JSON object or empty object.
+ */
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
 
 /**
  * Validates new password strength rules: at least 10 characters, with at least
@@ -44,42 +62,9 @@ function extractProfileFields(source) {
     const profile =
         source?.profile && typeof source.profile === "object" ? source.profile : source || {};
     return {
-        firstName: profile.firstName || "",
-        middleName: profile.middleName || "",
-        lastName: profile.lastName || ""
-    };
-}
-
-/**
- * Normalizes `GET /api/users/profile` or update responses into a consistent user object.
- *
- * @param {Object} payload - Raw JSON response from user profile endpoint.
- * @param {Object | null} currentUser - Existing user object in AuthContext.
- * @returns {Object} Merged user object.
- */
-function normalizeUserPayload(payload, currentUser) {
-    const rawUser = payload?.user && typeof payload.user === "object" ? payload.user : payload;
-    const nextProfile = extractProfileFields(rawUser);
-    const prevProfile = extractProfileFields(currentUser);
-
-    return {
-        ...(currentUser || {}),
-        ...(rawUser && typeof rawUser === "object" ? rawUser : {}),
-        id: rawUser?.id ?? rawUser?._id ?? currentUser?.id ?? currentUser?._id,
-        email: rawUser?.email ?? currentUser?.email ?? "",
-        profile: {
-            ...prevProfile,
-            ...(currentUser?.profile && typeof currentUser.profile === "object"
-                ? currentUser.profile
-                : {}),
-            ...(rawUser?.profile && typeof rawUser.profile === "object" ? rawUser.profile : {}),
-            firstName: nextProfile.firstName || prevProfile.firstName,
-            middleName:
-                nextProfile.middleName !== undefined
-                    ? nextProfile.middleName
-                    : prevProfile.middleName,
-            lastName: nextProfile.lastName || prevProfile.lastName
-        }
+        firstName: typeof profile.firstName === "string" ? profile.firstName : "",
+        middleName: typeof profile.middleName === "string" ? profile.middleName : "",
+        lastName: typeof profile.lastName === "string" ? profile.lastName : ""
     };
 }
 
@@ -90,14 +75,13 @@ function normalizeUserPayload(payload, currentUser) {
  * @returns {JSX.Element} Account settings view.
  */
 export function AccountPanel() {
-    const { user, updateUser, logout, authFetch } = useAuth();
+    const { user, profileLoading, updateUser, refreshProfile, logout, authFetch } = useAuth();
 
     // 1. Profile name state
     const initialProfile = extractProfileFields(user);
     const [firstName, setFirstName] = useState(initialProfile.firstName);
     const [middleName, setMiddleName] = useState(initialProfile.middleName);
     const [lastName, setLastName] = useState(initialProfile.lastName);
-    const [loadingProfile, setLoadingProfile] = useState(true);
     const [savingProfile, setSavingProfile] = useState(false);
     const [profileStatus, setProfileStatus] = useState("");
     const [profileError, setProfileError] = useState("");
@@ -134,40 +118,19 @@ export function AccountPanel() {
         syncFormFields(user);
     }, [user, syncFormFields]);
 
-    useEffect(() => {
-        let active = true;
-
-        async function fetchCurrentProfile() {
-            setLoadingProfile(true);
-            try {
-                const res = await authFetch(buildApiUrl("/api/users/profile"));
-                const data = await res.json();
-
-                if (!res.ok) {
-                    throw new Error(data.message || "Failed to load account details");
-                }
-
-                if (!active) return;
-                const normalized = normalizeUserPayload(data, user);
-                syncFormFields(normalized);
-                updateUser?.(normalized);
-            } catch (err) {
-                if (active && err.status !== 401) {
-                    setProfileError(err.message || "Unable to load account details");
-                }
-            } finally {
-                if (active) {
-                    setLoadingProfile(false);
-                }
+    async function handleRetryProfile() {
+        setProfileError("");
+        try {
+            const refreshed = await refreshProfile({ force: true });
+            if (refreshed) {
+                syncFormFields(refreshed);
+            }
+        } catch (err) {
+            if (err.status !== 401) {
+                setProfileError(err.message || "Unable to load account details");
             }
         }
-
-        fetchCurrentProfile();
-        return () => {
-            active = false;
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [authFetch, syncFormFields, updateUser]);
+    }
 
     async function handleProfileSubmit(e) {
         e.preventDefault();
@@ -198,7 +161,7 @@ export function AccountPanel() {
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 throw new Error(data.message || "Failed to update profile");
             }
@@ -248,7 +211,7 @@ export function AccountPanel() {
                 })
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 throw new Error(data.message || "Failed to update email address");
             }
@@ -304,7 +267,7 @@ export function AccountPanel() {
                 })
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!res.ok) {
                 throw new Error(data.message || "Failed to update password");
             }
@@ -340,7 +303,7 @@ export function AccountPanel() {
             });
 
             if (!res.ok) {
-                const data = await res.json().catch(() => ({}));
+                const data = await parseJsonSafe(res);
                 throw new Error(data.message || "Failed to deactivate account");
             }
 
@@ -358,9 +321,19 @@ export function AccountPanel() {
         <div className="watchlist-layout">
             {/* Section 1: Profile Name Fields */}
             <section className="surface-card" aria-labelledby="profile-heading">
-                <h2 id="profile-heading">Profile Information</h2>
+                <div className="news-toolbar">
+                    <h2 id="profile-heading">Profile Information</h2>
+                    <button
+                        type="button"
+                        className="btn-pill"
+                        onClick={handleRetryProfile}
+                        disabled={profileLoading}
+                    >
+                        {profileLoading ? "Refreshing..." : "Refresh"}
+                    </button>
+                </div>
                 <p className="news-summary" style={{ marginBottom: "1rem" }}>
-                    {loadingProfile
+                    {profileLoading
                         ? "Loading your saved profile details..."
                         : "Update your name details for Signal & Slate."}
                 </p>

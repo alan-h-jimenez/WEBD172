@@ -27,7 +27,7 @@ export function TickerSearchResultItem({ item, isWatched, isAdding, onAdd }) {
     }
 
     const companyName = item?.description || "Common Stock";
-    const fallbackExchange = typeof item?.exchange === "string" ? item.exchange : "";
+    const fallbackExchange = typeof item?.exchange === "string" ? item.exchange.trim().toUpperCase() : "";
 
     return (
         <li className="news-item">

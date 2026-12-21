@@ -14,12 +14,30 @@ import { TickerSearchPanel } from "./TickerSearchPanel";
 import { NewsFeed } from "./NewsFeed";
 
 /**
- * Normalizes watchlist API responses into deduplicated { symbol, exchange } objects.
+ * Safely parses JSON from a `Response` without throwing on non-JSON bodies.
  *
- * @param {any} payload Response JSON from watchlist endpoint.
+ * @param {Response} response Fetch API response object.
+ * @returns {Promise<Object>} Parsed JSON object or empty object.
+ */
+async function parseJsonSafe(response) {
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        return {};
+    }
+    try {
+        return await response.json();
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * Normalizes watchlist items or API responses into deduplicated `{ symbol, exchange }` entries.
+ *
+ * @param {any} payload Raw array or response payload from watchlist endpoint.
  * @returns {{ symbol: string, exchange: string | null }[]}
  */
-function parseWatchlistSymbols(payload) {
+export function normalizeWatchlistItems(payload) {
     const rawList = Array.isArray(payload)
         ? payload
         : Array.isArray(payload?.watchlist)
@@ -71,30 +89,39 @@ export function WatchlistPanel() {
         setNewsRefreshKey((prev) => prev + 1);
     }, []);
 
-    const loadWatchlist = useCallback(async () => {
-        setLoading(true);
-        setError("");
+    const loadWatchlist = useCallback(
+        async (signal) => {
+            setLoading(true);
+            setError("");
 
-        try {
-            const res = await authFetch(buildApiUrl("/api/users/watchlist"));
-            const data = await res.json();
+            try {
+                const res = await authFetch(buildApiUrl("/api/users/watchlist"), { signal });
+                const data = await parseJsonSafe(res);
 
-            if (!res.ok) {
-                throw new Error(data.message || "Failed to load watchlist");
+                if (!res.ok) {
+                    throw new Error(data.message || "Failed to load watchlist");
+                }
+
+                if (!signal?.aborted) {
+                    setSymbols(normalizeWatchlistItems(data));
+                }
+            } catch (err) {
+                if (!signal?.aborted && err?.name !== "AbortError" && err?.status !== 401) {
+                    setError(err?.message || "Unable to load watchlist");
+                }
+            } finally {
+                if (!signal?.aborted) {
+                    setLoading(false);
+                }
             }
-
-            setSymbols(parseWatchlistSymbols(data));
-        } catch (err) {
-            if (err.status !== 401) {
-                setError(err.message || "Unable to load watchlist");
-            }
-        } finally {
-            setLoading(false);
-        }
-    }, [authFetch]);
+        },
+        [authFetch]
+    );
 
     useEffect(() => {
-        loadWatchlist();
+        const controller = new AbortController();
+        loadWatchlist(controller.signal);
+        return () => controller.abort();
     }, [loadWatchlist]);
 
     const resolveExchange = useCallback(
@@ -103,18 +130,13 @@ export function WatchlistPanel() {
             detailsUrl.searchParams.set("symbol", symbol);
 
             const res = await authFetch(detailsUrl.toString());
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (!res.ok) {
                 throw new Error(data.message || `Failed to load market details for ${symbol}`);
             }
 
-            const exchange = data.exchange;
-            if (!exchange) {
-                throw new Error(`Exchange unavailable for ${symbol}`);
-            }
-
-            return exchange;
+            return typeof data.exchange === "string" ? data.exchange.trim().toUpperCase() : "";
         },
         [authFetch]
     );
@@ -124,13 +146,12 @@ export function WatchlistPanel() {
             const cleaned = (rawSymbol || "").trim().toUpperCase();
             if (!cleaned) return;
 
-            setError("");
-
-            const exchange =
-                (await resolveExchange(cleaned)) ||
-                (typeof fallbackExchange === "string"
+            const resolved = await resolveExchange(cleaned);
+            const fallback =
+                typeof fallbackExchange === "string"
                     ? fallbackExchange.trim().toUpperCase()
-                    : "");
+                    : "";
+            const exchange = resolved || fallback;
 
             if (!exchange) {
                 throw new Error(`Could not determine exchange for ${cleaned}`);
@@ -143,12 +164,13 @@ export function WatchlistPanel() {
                     exchange
                 })
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (!res.ok) {
                 throw new Error(data.message || `Could not add ${cleaned}`);
             }
 
+            setError("");
             setSymbols((prev) =>
                 prev.some((entry) => entry.symbol === cleaned)
                     ? prev
@@ -168,8 +190,6 @@ export function WatchlistPanel() {
 
             if (!targetSymbol) return;
 
-            setError("");
-
             try {
                 const res = await authFetch(
                     buildApiUrl(`/api/users/watchlist/${encodeURIComponent(targetSymbol)}`),
@@ -177,16 +197,18 @@ export function WatchlistPanel() {
                 );
 
                 if (!res.ok) {
-                    const data = await res.json().catch(() => ({}));
+                    const data = await parseJsonSafe(res);
                     throw new Error(data.message || `Could not remove ${targetSymbol}`);
                 }
 
+                setError("");
                 setSymbols((prev) => prev.filter((entry) => entry.symbol !== targetSymbol));
                 bumpNewsFeed();
             } catch (err) {
-                if (err.status !== 401) {
-                    setError(err.message || `Unable to remove ${targetSymbol}`);
+                if (err?.status !== 401) {
+                    setError(err?.message || `Unable to remove ${targetSymbol}`);
                 }
+                throw err;
             }
         },
         [authFetch, bumpNewsFeed]
